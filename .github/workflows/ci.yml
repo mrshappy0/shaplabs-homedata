@@ -1,0 +1,56 @@
+name: CI
+
+# PR gate. Every job here is meant to be a required status check on `main`.
+# Nothing here talks to Tower, Home Assistant or any secret: the database and Grafana run as
+# throwaway containers on the runner, with dummy passwords.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  shellcheck:
+    name: Shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck scripts/*.sh initdb/*.sh
+
+  guard:
+    name: Deploy guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: The repo passes the same checks Tower runs before deploying
+        run: bash scripts/tower-deploy.sh --check .
+      - name: The checks reject unsafe changes
+        run: bash scripts/test-guard.sh
+
+  database:
+    name: Database bootstrap & migrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start TimescaleDB and Grafana the way Tower runs them
+        run: bash scripts/ci-stack.sh up
+      - name: Apply migrations (twice, to prove they are recorded and skipped)
+        run: |
+          bash scripts/tower-deploy.sh --migrate . homedata-ci-db
+          bash scripts/tower-deploy.sh --migrate . homedata-ci-db
+      - name: Roles and Grafana behave as intended
+        run: bash scripts/ci-stack.sh verify
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker logs homedata-ci-db || true
+          docker logs homedata-ci-grafana || true

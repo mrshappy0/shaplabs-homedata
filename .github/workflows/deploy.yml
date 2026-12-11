@@ -1,0 +1,57 @@
+name: Deploy
+
+# On merge to main: ask Tower to deploy. The runner sends nothing but the request: Tower's forced-command
+# script fetches main from GitHub itself, validates it, and applies it (see scripts/tower-deploy.sh).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'compose/**'
+      - 'config/**'
+      - 'initdb/**'
+      - 'migrations/**'
+      - '.github/workflows/deploy.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Tower
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write # GitHub OIDC token for Tailscale workload identity federation
+
+    steps:
+      # Ephemeral tailnet node tagged tag:ci; it disappears when the job ends. No long-lived Tailscale secret.
+      - name: Connect to Tailnet
+        uses: tailscale/github-action@v4
+        timeout-minutes: 5
+        with:
+          oauth-client-id: ${{ vars.TS_OIDC_CLIENT_ID }}
+          audience: ${{ vars.TS_OIDC_AUDIENCE }}
+          tags: tag:ci
+          timeout: 2m
+          retry: 3
+
+      # This key only runs /mnt/user/appdata/HomeData/deploy.sh on Tower (forced command, `restrict`).
+      # It is a different key from the shaplabs-agents deploy key.
+      - name: Deploy
+        timeout-minutes: 15
+        env:
+          SSH_KEY: ${{ secrets.UNRAID_SSH_KEY }}
+          SSH_USER: ${{ secrets.UNRAID_SSH_USER }}
+          SSH_HOST: ${{ secrets.UNRAID_HOST }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          # Pin Tower's host key (public) instead of trusting first use.
+          echo 'tower ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGiXBlYspajOq/ROfq/1IkKEuEoYfpKqjZrMW89LmxUL' > ~/.ssh/known_hosts
+          ssh -o HostKeyAlias=tower -o StrictHostKeyChecking=yes -o BatchMode=yes \
+            -o ConnectTimeout=30 "$SSH_USER@$SSH_HOST" deploy

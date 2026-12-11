@@ -1,0 +1,13 @@
+services:
+  timescaledb:
+    labels:
+      net.unraid.docker.managed: 'composeman'
+      net.unraid.docker.icon: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/timescaledb.png'
+      net.unraid.docker.webui: ''
+      net.unraid.docker.shell: ''
+  grafana:
+    labels:
+      net.unraid.docker.managed: 'composeman'
+      net.unraid.docker.icon: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/grafana.png'
+      net.unraid.docker.webui: 'http://[IP]:[PORT:3300]/'
+      net.unraid.docker.shell: ''

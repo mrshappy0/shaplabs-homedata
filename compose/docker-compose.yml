@@ -1,0 +1,103 @@
+# HomeData: long-term archive of Home Assistant data (TimescaleDB) + Grafana to look back over it.
+# Step 1 of the smart-recirculation plan (see docs/plan.md).
+#
+# - Home Assistant (VM at 192.168.1.156) writes into TimescaleDB with the Scribe integration.
+#   That is the only reason the database has a published port, and it is bound to Tower's LAN IP only.
+# - Grafana is private: http://192.168.1.195:3300 on the LAN, or Tower's Tailscale address remotely.
+#   It is deliberately NOT on Traefik/Cloudflare: this is presence + usage history, with no reason to be on the internet.
+# - Everything else talks over the "homedata" network. Mastra joins it later (step 3).
+#
+# Secrets are files in /mnt/user/appdata/HomeData/secrets (see docs/bootstrap.md). None are in this file or in .env.
+
+services:
+  timescaledb:
+    image: timescale/timescaledb:2.32.2-pg17
+    container_name: homedata-timescaledb
+    restart: unless-stopped
+    networks:
+      - homedata
+    ports:
+      - "192.168.1.195:5435:5432" # LAN only, for Scribe in HA. pg_hba.conf limits who may log in.
+    environment:
+      - TZ=America/Denver
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD_FILE=/run/secrets/postgres_superuser
+      - POSTGRES_DB=homedata
+      - POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C.UTF-8 --auth-host=scram-sha-256
+      - TIMESCALEDB_TELEMETRY=off
+      - TS_TUNE_MEMORY=2GB # timescaledb-tune sizes Postgres for this, not for all 62 GB on Tower
+      - TS_TUNE_NUM_CPUS=2
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/homedata/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+    volumes:
+      - /mnt/user/appdata/HomeData/timescaledb/data:/var/lib/postgresql/data:rw
+      - /mnt/user/appdata/HomeData/config/pg_hba.conf:/etc/homedata/pg_hba.conf:ro
+      - /mnt/user/appdata/HomeData/config/initdb/10-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
+      - /mnt/user/appdata/HomeData/secrets/postgres_superuser:/run/secrets/postgres_superuser:ro
+      - /mnt/user/appdata/HomeData/secrets/scribe_password:/run/secrets/scribe_password:ro
+      - /mnt/user/appdata/HomeData/secrets/grafana_ro_password:/run/secrets/grafana_ro_password:ro
+    shm_size: 256m
+    mem_limit: 3g
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID] # the entrypoint fixes data-dir ownership, then drops to the postgres user
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d homedata"]
+      interval: 1m
+      timeout: 5s
+      retries: 5
+      start_period: 1m
+
+  grafana:
+    image: grafana/grafana:13.3.3
+    container_name: homedata-grafana
+    restart: unless-stopped
+    user: "472:0"
+    depends_on:
+      - timescaledb
+    networks:
+      - homedata
+    ports:
+      - "3300:3000" # private: LAN + Tailscale only. Not routed through Traefik/Cloudflare on purpose.
+    environment:
+      - TZ=America/Denver
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana_admin_password
+      - GF_SECURITY_DISABLE_GRAVATAR=true
+      - GF_AUTH_ANONYMOUS_ENABLED=false
+      - GF_USERS_ALLOW_SIGN_UP=false
+      - GF_ANALYTICS_REPORTING_ENABLED=false
+      - GF_ANALYTICS_CHECK_FOR_UPDATES=false
+      - GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES=false
+      - GF_NEWS_NEWS_FEED_ENABLED=false
+      - GF_PLUGINS_PREINSTALL_DISABLED=true
+    volumes:
+      - /mnt/user/appdata/HomeData/grafana/data:/var/lib/grafana:rw
+      - /mnt/user/appdata/HomeData/config/grafana/provisioning:/etc/grafana/provisioning:ro
+      - /mnt/user/appdata/HomeData/secrets/grafana_admin_password:/run/secrets/grafana_admin_password:ro
+      - /mnt/user/appdata/HomeData/secrets/grafana_ro_password:/run/secrets/grafana_ro_password:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    pids_limit: 256
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 1m
+      timeout: 5s
+      retries: 3
+
+networks:
+  homedata:
+    external: true # created once: docker network create homedata (Mastra joins it later)
