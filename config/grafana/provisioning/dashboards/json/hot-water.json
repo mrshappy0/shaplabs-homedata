@@ -1,0 +1,99 @@
+{
+  "uid": "hot-water",
+  "title": "Hot water",
+  "description": "Navien hot-water use and recirculation (features.* views in the homedata database).",
+  "tags": ["navien", "homedata"],
+  "timezone": "America/Denver",
+  "schemaVersion": 39,
+  "version": 1,
+  "editable": false,
+  "time": { "from": "now-7d", "to": "now" },
+  "refresh": "5m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "barchart",
+      "title": "Hot-water uses per day",
+      "gridPos": { "x": 0, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "homedata" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT to_char(day, 'Dy MM-DD') AS day, draws, gallons, recirc_runs FROM features.daily_hot_water WHERE day >= ($__timeFrom()::timestamptz AT TIME ZONE 'America/Denver')::date AND day <= ($__timeTo()::timestamptz AT TIME ZONE 'America/Denver')::date ORDER BY daily_hot_water.day"
+        }
+      ],
+      "options": { "xField": "day", "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 2,
+      "type": "barchart",
+      "title": "Uses by hour of day (selected range)",
+      "gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "homedata" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT lpad(h::text, 2, '0') AS hour, coalesce(count(d.start_time), 0) AS draws FROM generate_series(0, 23) h LEFT JOIN features.draws d ON extract(hour FROM d.start_time AT TIME ZONE 'America/Denver') = h AND $__timeFilter(d.start_time) GROUP BY h ORDER BY h"
+        }
+      ],
+      "options": { "xField": "hour", "legend": { "showLegend": false } }
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Water flow (gpm)",
+      "gridPos": { "x": 0, "y": 8, "w": 24, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "homedata" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time AS \"time\", value AS \"flow gpm\" FROM features.navien_states WHERE entity_id = 'sensor.navien_water_flow' AND $__timeFilter(time) ORDER BY 1"
+        },
+        {
+          "refId": "B",
+          "format": "time_series",
+          "rawQuery": true,
+          "rawSql": "SELECT time AS \"time\", CASE WHEN state = 'on' THEN 1 ELSE 0 END AS \"recirculation on\" FROM features.navien_states WHERE entity_id = 'binary_sensor.navien_recirculation_running' AND $__timeFilter(time) ORDER BY 1"
+        }
+      ],
+      "fieldConfig": { "defaults": { "custom": { "lineInterpolation": "stepAfter", "fillOpacity": 20 } }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "barchart",
+      "title": "Recirculation and burner per day",
+      "gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "homedata" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT to_char(day, 'Dy MM-DD') AS day, round(recirc_seconds / 60.0, 1) AS \"recirculation min\", round(burner_seconds / 60.0, 1) AS \"burner min\", gas_ccf AS \"gas CCF\" FROM features.daily_hot_water WHERE day >= ($__timeFrom()::timestamptz AT TIME ZONE 'America/Denver')::date AND day <= ($__timeTo()::timestamptz AT TIME ZONE 'America/Denver')::date ORDER BY daily_hot_water.day"
+        }
+      ],
+      "options": { "xField": "day", "legend": { "showLegend": true, "displayMode": "list", "placement": "bottom" } }
+    },
+    {
+      "id": 5,
+      "type": "table",
+      "title": "Latest flow events",
+      "gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+      "datasource": { "type": "grafana-postgresql-datasource", "uid": "homedata" },
+      "targets": [
+        {
+          "refId": "A",
+          "format": "table",
+          "rawQuery": true,
+          "rawSql": "SELECT start_time AS \"start\", kind, round(seconds) AS seconds, gallons, peak_gpm FROM features.flow_events WHERE $__timeFilter(start_time) ORDER BY start_time DESC LIMIT 50"
+        }
+      ]
+    }
+  ]
+}

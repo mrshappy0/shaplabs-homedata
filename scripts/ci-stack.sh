@@ -36,6 +36,23 @@ up() {
     sleep 2
   done
 
+  # Stand-in for the tables Scribe creates on Tower (same names and columns as Scribe 4.6), so
+  # migrations that read ha.* can be applied and tested here.
+  q -U postgres -d homedata <<'SQL'
+SET ROLE scribe;
+CREATE TABLE ha.entities (id serial PRIMARY KEY, entity_id text UNIQUE NOT NULL, name text, domain text,
+  platform text, device_id text, area_id text, capabilities jsonb, unique_id text);
+CREATE TABLE ha.states_raw (time timestamptz NOT NULL, metadata_id int NOT NULL REFERENCES ha.entities(id),
+  state text, value double precision, attributes jsonb, UNIQUE (metadata_id, time));
+SELECT create_hypertable('ha.states_raw', 'time');
+INSERT INTO ha.entities (entity_id) VALUES ('sensor.navien_water_flow'), ('binary_sensor.navien_recirculation_running');
+-- A 30 s recirculation run (3.6 gpm) and a 60 s real draw (2.0 gpm) an hour later.
+INSERT INTO ha.states_raw (time, metadata_id, state, value) VALUES
+  ('2026-12-11 16:25:27+00', 2, 'on', NULL), ('2026-12-11 16:25:57+00', 2, 'off', NULL),
+  ('2026-12-11 16:25:27+00', 1, '3.6', 3.6), ('2026-12-11 16:25:57+00', 1, '0.0', 0),
+  ('2026-12-11 17:25:00+00', 1, '2.0', 2.0), ('2026-12-11 17:26:00+00', 1, '0.0', 0);
+SQL
+
   docker run -d --name homedata-ci-grafana --network homedata-ci --user 472:0 \
     -e GF_SECURITY_ADMIN_USER=admin -e GF_SECURITY_ADMIN_PASSWORD__FILE=/run/secrets/grafana_admin_password \
     -e GF_ANALYTICS_REPORTING_ENABLED=false -e GF_PLUGINS_PREINSTALL_DISABLED=true \
@@ -62,6 +79,12 @@ verify() {
     'q -U postgres -d homedata -c "SET ROLE scribe; CREATE TABLE ha.ci_ht (time timestamptz NOT NULL, v int); SELECT create_hypertable('"'ha.ci_ht'"', '"'time'"'); DROP TABLE ha.ci_ht;" >/dev/null'
   expect "grafana_ro can use time_bucket" \
     '[ "$(q -U postgres -d homedata -c "SET ROLE grafana_ro; SELECT count(*) FROM (SELECT time_bucket('"'1 hour'"', now())) x")" = 1 ]'
+  expect "flow_events splits recirculation from a real draw" \
+    '[ "$(q -U postgres -d homedata -c "SELECT string_agg(kind || '"':'"' || gallons, '"','"' ORDER BY start_time) FROM features.flow_events")" = "recirculation:1.80,draw:2.00" ]'
+  expect "daily_hot_water counts 1 draw and 1 recirculation run" \
+    '[ "$(q -U postgres -d homedata -c "SELECT draws || '"'/'"' || recirc_runs FROM features.daily_hot_water")" = "1/1" ]'
+  expect "grafana_ro can read the hot-water views" \
+    '[ "$(q -U postgres -d homedata -c "SET ROLE grafana_ro; SELECT count(*) FROM features.draws")" = 1 ]'
   expect "grafana_ro cannot create tables" \
     '[ "$(q -U postgres -d homedata -c "SELECT has_schema_privilege('"'grafana_ro'"', '"'features'"', '"'CREATE'"')")" = f ]'
   expect "network login as postgres is rejected" \
@@ -75,6 +98,8 @@ verify() {
     sleep 2
   done
   expect "grafana HomeData data source is healthy" 'jq -e ".status == \"OK\"" <<<"$health" >/dev/null'
+  expect "grafana Hot water dashboard is provisioned" \
+    'curl -fsS -u "admin:$pass" "http://127.0.0.1:3300/api/dashboards/uid/hot-water" | jq -e ".dashboard.title == \"Hot water\"" >/dev/null'
   [ "$fail" = 0 ] || { echo "$health"; exit 1; }
 }
 
