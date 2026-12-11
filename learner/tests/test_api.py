@@ -50,6 +50,15 @@ class TestApp(unittest.TestCase):
         self.assertEqual(set(w), {"start", "end", "probability"})
         self.assertTrue(w["start"].startswith("2026-11-27T") and w["start"].endswith("-07:00"))
 
+    def test_mastra_nightly_run_at_3am(self):
+        # Mastra calls at 03:00 local: windows for the same day, score for the day before.
+        app = App(self.store, tz=TZ, clock=lambda: datetime(2026, 11, 25, 3, 0, tzinfo=TZ).astimezone(UTC))
+        status, body = app.handle("GET", "/v1/use-cases/recirc/windows?date=2026-11-25")
+        self.assertEqual(status, 200, body)
+        self.assertEqual(body["model"]["trained_through"], "2026-11-25T00:00:00-07:00")  # yesterday is complete
+        app.handle("PUT", "/v1/use-cases/recirc/plans/2026-11-24", plan_body())
+        self.assertEqual(app.handle("POST", "/v1/use-cases/recirc/scores/2026-11-24")[0], 200)
+
     def test_windows_other_model_and_bad_input(self):
         self.assertEqual(self.app.handle("GET", "/v1/use-cases/recirc/windows?date=2026-11-20&model=last-week")[0], 200)
         self.assertEqual(self.app.handle("GET", "/v1/use-cases/recirc/windows?model=nope")[1]["error"], "unknown_model")
