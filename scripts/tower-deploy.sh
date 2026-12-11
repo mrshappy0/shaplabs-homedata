@@ -145,7 +145,8 @@ done
 docker network inspect homedata >/dev/null 2>&1 || die "docker network 'homedata' missing: run the bootstrap first"
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+on_exit() { local rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || log "deploy FAILED (exit $rc)"; }
+trap on_exit EXIT
 auth=()
 [ -s "$TOKEN_FILE" ] && auth=(-H "Authorization: Bearer $(cat "$TOKEN_FILE")")
 curl -fsSL --max-time 60 --max-filesize 5242880 "${auth[@]}" \
@@ -163,7 +164,7 @@ fi
 if [ "${DEPLOY_DRY_RUN:-}" = 1 ]; then log "dry run: main is valid"; exit 0; fi
 
 # Config (data files only; validated above)
-prov_before="$(find "$CONFIG_DIR/grafana" -type f -exec sha256sum {} + 2>/dev/null | sort | sha256sum)"
+prov_before="$( { find "$CONFIG_DIR/grafana" -type f -exec sha256sum {} + 2>/dev/null || true; } | sort | sha256sum)" # empty on the first deploy
 install -d -m 755 "$CONFIG_DIR" "$CONFIG_DIR/initdb"
 install -m 644 -o root -g root "$src/config/pg_hba.conf" "$CONFIG_DIR/pg_hba.conf"
 install -m 755 -o root -g root "$src/initdb/10-roles.sh" "$CONFIG_DIR/initdb/10-roles.sh" # used only on an empty data dir
