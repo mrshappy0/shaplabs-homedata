@@ -1,0 +1,10 @@
+apiVersion: 1
+
+providers:
+  - name: homedata
+    folder: HomeData
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false # dashboards are changed in the repo, not in the UI
+    options:
+      path: /etc/grafana/provisioning/dashboards/json
