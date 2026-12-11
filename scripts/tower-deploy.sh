@@ -120,8 +120,7 @@ apply_migrations() {
 }
 
 wait_db() {
-  local i
-  for i in $(seq 1 60); do
+  for _ in $(seq 1 60); do
     docker exec "$1" pg_isready -q -U postgres -d homedata && return 0
     sleep 2
   done

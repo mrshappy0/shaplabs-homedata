@@ -46,6 +46,8 @@ up() {
     -p 127.0.0.1:3300:3000 "$grafana_image" >/dev/null
 }
 
+# The expect() checks are eval-ed strings on purpose, so single quotes are intended.
+# shellcheck disable=SC2016
 verify() {
   local fail=0
   expect() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
