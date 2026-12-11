@@ -58,6 +58,10 @@ verify() {
     '[ "$(q -U migrator -d homedata -c "SELECT count(*) FROM meta.schema_migrations WHERE version = '"'0001_init_features'"'")" = 1 ]'
   expect "grafana_ro can read features views" \
     '[ "$(q -U postgres -d homedata -c "SELECT has_table_privilege('"'grafana_ro'"', '"'features.about'"', '"'SELECT'"')")" = t ]'
+  expect "scribe can make a hypertable (TimescaleDB functions visible)" \
+    'q -U postgres -d homedata -c "SET ROLE scribe; CREATE TABLE ha.ci_ht (time timestamptz NOT NULL, v int); SELECT create_hypertable('"'ha.ci_ht'"', '"'time'"'); DROP TABLE ha.ci_ht;" >/dev/null'
+  expect "grafana_ro can use time_bucket" \
+    '[ "$(q -U postgres -d homedata -c "SET ROLE grafana_ro; SELECT count(*) FROM (SELECT time_bucket('"'1 hour'"', now())) x")" = 1 ]'
   expect "grafana_ro cannot create tables" \
     '[ "$(q -U postgres -d homedata -c "SELECT has_schema_privilege('"'grafana_ro'"', '"'features'"', '"'CREATE'"')")" = f ]'
   expect "network login as postgres is rejected" \
