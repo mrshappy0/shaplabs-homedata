@@ -14,16 +14,20 @@ CREATE EXTENSION IF NOT EXISTS timescaledb;
 -- Nobody but the owners gets anything by default.
 REVOKE ALL ON DATABASE homedata FROM PUBLIC;
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
+-- TimescaleDB's functions (create_hypertable, time_bucket, add_compression_policy, ...) live in
+-- "public". Roles below get USAGE (call them) but never CREATE there.
 
 -- Readers group: Grafana now, the Mastra agent later. SELECT only.
 CREATE ROLE homedata_read NOLOGIN;
 GRANT CONNECT ON DATABASE homedata TO homedata_read;
+GRANT USAGE ON SCHEMA public TO homedata_read;
 
 -- Scribe (Home Assistant) owns the "ha" schema and creates its own tables, hypertables and policies there.
 CREATE ROLE scribe LOGIN PASSWORD :'scribe_pw' CONNECTION LIMIT 10;
 GRANT CONNECT ON DATABASE homedata TO scribe;
+GRANT USAGE ON SCHEMA public TO scribe;
 CREATE SCHEMA ha AUTHORIZATION scribe;
-ALTER ROLE scribe SET search_path = ha;
+ALTER ROLE scribe SET search_path = ha, public;
 GRANT USAGE ON SCHEMA ha TO homedata_read;
 ALTER DEFAULT PRIVILEGES FOR ROLE scribe IN SCHEMA ha GRANT SELECT ON TABLES TO homedata_read;
 
@@ -47,5 +51,5 @@ ALTER TABLE meta.schema_migrations OWNER TO migrator;
 CREATE ROLE grafana_ro LOGIN PASSWORD :'grafana_pw' CONNECTION LIMIT 10 IN ROLE homedata_read;
 ALTER ROLE grafana_ro SET default_transaction_read_only = on;
 ALTER ROLE grafana_ro SET statement_timeout = '60s';
-ALTER ROLE grafana_ro SET search_path = features, ha;
+ALTER ROLE grafana_ro SET search_path = features, ha, public;
 SQL
