@@ -145,7 +145,8 @@ done
 docker network inspect homedata >/dev/null 2>&1 || die "docker network 'homedata' missing: run the bootstrap first"
 
 tmp="$(mktemp -d)"
-trap 'rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || log "deploy FAILED (exit $rc)"' EXIT
+on_exit() { local rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || log "deploy FAILED (exit $rc)"; }
+trap on_exit EXIT
 auth=()
 [ -s "$TOKEN_FILE" ] && auth=(-H "Authorization: Bearer $(cat "$TOKEN_FILE")")
 curl -fsSL --max-time 60 --max-filesize 5242880 "${auth[@]}" \
