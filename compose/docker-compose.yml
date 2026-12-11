@@ -36,7 +36,9 @@ services:
       - -c
       - log_connections=on
     volumes:
-      - /mnt/user/appdata/HomeData/timescaledb/data:/var/lib/postgresql/data:rw
+      # The archive itself lives on the array (share "homedata": array only, no cache, parity-protected).
+      # Unraid's mover is never involved: Postgres keeps its files open, so moving them while it runs is unsafe.
+      - /mnt/user/homedata/timescaledb/data:/var/lib/postgresql/data:rw
       - /mnt/user/appdata/HomeData/config/pg_hba.conf:/etc/homedata/pg_hba.conf:ro
       - /mnt/user/appdata/HomeData/config/initdb/10-roles.sh:/docker-entrypoint-initdb.d/10-roles.sh:ro
       - /mnt/user/appdata/HomeData/secrets/postgres_superuser:/run/secrets/postgres_superuser:ro
