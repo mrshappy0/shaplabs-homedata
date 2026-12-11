@@ -12,6 +12,9 @@ Home Assistant (VM) --Scribe--> TimescaleDB  <-- Grafana (LAN / Tailscale, :3300
 
 Private by design: nothing is on Traefik, Cloudflare or DNS.
 
+Storage: the database files live on the array, in share `homedata` (array only, no cache, so parity protects them and a
+full cache can't stop writes). Config, secrets and Grafana's own small settings stay in `appdata`.
+
 ## Layout
 | Path | What | On Tower |
 |---|---|---|

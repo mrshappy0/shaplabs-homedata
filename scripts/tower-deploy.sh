@@ -23,6 +23,7 @@ REPO="mrshappy0/shaplabs-homedata"
 REF="main"
 PROJECT="homedata"
 BASE="/mnt/user/appdata/HomeData"
+DATA_BASE="/mnt/user/homedata" # array-only share for the database files
 CONFIG_DIR="$BASE/config"
 SECRETS_DIR="$BASE/secrets"
 PROJECT_DIR="/boot/config/plugins/compose.manager/projects/HomeData"
@@ -63,13 +64,13 @@ validate() {
   bad="$(jq -r '.services[] | (.cap_add // [])[]' <<<"$json" | grep -vE "$ALLOWED_CAPS" || true)"
   [ -z "$bad" ] || die "unexpected capabilities: $bad"
 
-  bad="$(jq -r --arg base "$BASE/" '.services[] | (.volumes // [])[]
+  bad="$(jq -r --arg base "$BASE/" --arg data "$DATA_BASE/" '.services[] | (.volumes // [])[]
             | select(.type != "tmpfs")
             | select((.type != "bind")
                      or (.source | contains(".."))
-                     or (((.source | startswith($base)) or .source == "/etc/localtime") | not))
+                     or (((.source | startswith($base)) or (.source | startswith($data)) or .source == "/etc/localtime") | not))
             | "\(.type):\(.source)"' <<<"$json")"
-  [ -z "$bad" ] || die "volume outside $BASE: $bad"
+  [ -z "$bad" ] || die "volume outside $BASE or $DATA_BASE: $bad"
 
   bad="$(jq -r '.services[] | (.ports // [])[] | "\(.host_ip // ""):\(.published)->\(.target)"' <<<"$json" \
           | grep -vE "$ALLOWED_PORTS" || true)"
@@ -145,6 +146,8 @@ for s in postgres_superuser scribe_password grafana_ro_password grafana_admin_pa
   [ -s "$SECRETS_DIR/$s" ] || die "secret $s missing: run the one-time bootstrap first (docs/bootstrap.md)"
 done
 docker network inspect homedata >/dev/null 2>&1 || die "docker network 'homedata' missing: run the bootstrap first"
+# Without this, Docker would create the folder itself, outside the array-only share settings.
+[ -d "$DATA_BASE/timescaledb/data" ] || die "$DATA_BASE/timescaledb/data missing: create the array-only share \"homedata\" first (docs/bootstrap.md)"
 
 tmp="$(mktemp -d)"
 on_exit() { local rc=$?; rm -rf "$tmp"; [ "$rc" = 0 ] || log "deploy FAILED (exit $rc)"; }

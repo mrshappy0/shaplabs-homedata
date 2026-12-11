@@ -10,7 +10,10 @@ docker run --rm --entrypoint id grafana/grafana:13.3.3
 
 # 1. Network + folders
 docker network create homedata
-mkdir -p /mnt/user/appdata/HomeData/{config,secrets,timescaledb/data,grafana/data}
+# The database lives on the array: first create share "homedata" in the Unraid UI
+# (Primary storage: Array, Secondary: none, SMB export: No), then:
+mkdir -p /mnt/user/homedata/timescaledb/data
+mkdir -p /mnt/user/appdata/HomeData/{config,secrets,grafana/data}
 chmod 0700 /mnt/user/appdata/HomeData/secrets
 chown -R 472:0 /mnt/user/appdata/HomeData/grafana/data
 
