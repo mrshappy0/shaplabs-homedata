@@ -121,7 +121,9 @@ apply_migrations() {
 
 wait_db() {
   for _ in $(seq 1 60); do
-    docker exec "$1" pg_isready -q -U postgres -d homedata && return 0
+    # TCP, not the socket: during first-start init the entrypoint runs a temporary server that only
+    # listens on the socket, before the database and roles exist. Only the real server answers on TCP.
+    docker exec "$1" pg_isready -q -h 127.0.0.1 -U postgres -d homedata && return 0
     sleep 2
   done
   die "database did not become ready"
