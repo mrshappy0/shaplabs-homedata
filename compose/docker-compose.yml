@@ -89,7 +89,9 @@ services:
     read_only: true
     tmpfs:
       - /tmp
-    mem_limit: 512m
+    # Grafana 13 holds ~400 MiB of its own (unified storage, search index). At 512m it sat at the cap, the kernel kept
+    # dropping its program files from memory and re-reading them from disk, and every page timed out.
+    mem_limit: 1536m
     pids_limit: 256
     security_opt:
       - no-new-privileges:true
