@@ -9,3 +9,8 @@ updates:
     directory: /learner
     schedule:
       interval: weekly
+    ignore:
+      # requirements.txt has hashes for one Python version only (psycopg-binary cp314), so a new Python version
+      # needs new hashes in the same PR. Do that by hand; patch releases and image rebuilds still come through.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
