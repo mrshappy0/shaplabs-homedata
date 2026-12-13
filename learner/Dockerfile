@@ -1,6 +1,6 @@
 # HomeData learner. CPU only, no build tools, runs as uid 10001 on a read-only root filesystem.
 # Base pinned by digest (python 3.14.11-slim-trixie); Dependabot proposes updates.
-FROM python:3.14.11-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e AS base
+FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e AS base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
