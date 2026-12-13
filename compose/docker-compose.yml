@@ -100,6 +100,37 @@ services:
       timeout: 5s
       retries: 3
 
+  learner:
+    image: ghcr.io/mrshappy0/homedata-learner:0.1.0@sha256:7cfc2847ef8559b56eb6f148bb571b120a0b8241ca8f38e8cb01877f1bc4cf31
+    container_name: homedata-learner
+    restart: unless-stopped
+    user: "10001:10001"
+    depends_on:
+      - timescaledb
+    networks:
+      - homedata # no published port: only Mastra calls it, over this network
+    environment:
+      - TZ=America/Denver
+      - PGHOST=homedata-timescaledb
+      - PGDATABASE=homedata
+      - PGUSER=learner
+      - LEARNER_PASSWORD_FILE=/run/secrets/learner_password
+    volumes:
+      - /mnt/user/appdata/HomeData/secrets/learner_password:/run/secrets/learner_password:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 512m
+    pids_limit: 64
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
+      interval: 1m
+      timeout: 10s
+      retries: 3
+
 networks:
   homedata:
     external: true # created once: docker network create homedata (Mastra joins it later)
