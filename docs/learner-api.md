@@ -107,45 +107,17 @@ into `learner/src/homedata_learner/models/` and are compared with `/backtest?mod
   It connects as `postgres://mastra_ro:<password>@homedata-timescaledb:5432/homedata` from the `homedata` network.
 - `learner.daily_scores`: a flat view of the scores, readable by Grafana and `mastra_ro`.
 
-## Deploying it (two PRs)
-1. **One-time, on Tower, before PR 1 merges**: secrets and roles from
+## Deploying it
+The `learner` service in `compose/docker-compose.yml` runs the image pinned by digest. Once, before that service is
+first deployed, on Tower:
+1. Create the secrets and roles from
    [`docs/one-time/2026-12-12-learner-and-mastra-roles.sql`](one-time/2026-12-12-learner-and-mastra-roles.sql)
-   (the commands are at the top of that file), and reinstall `scripts/tower-deploy.sh` as
-   `/mnt/user/appdata/HomeData/deploy.sh` (it has a new image rule and a missing-secret check).
-2. **PR 1** (code, CI, migration 0003, `pg_hba.conf` lines): merging it deploys the migration and publishes
-   the image (`.github/workflows/learner-image.yml`; the run summary shows the digest).
-   The GHCR package must be public, so Tower can pull it without credentials.
-3. **PR 2**: the `learner` service in `compose/docker-compose.yml`, pinned by digest:
-```yaml
-  learner:
-    image: ghcr.io/mrshappy0/homedata-learner@sha256:<digest from the workflow summary>
-    container_name: homedata-learner
-    restart: unless-stopped
-    user: "10001:10001"
-    depends_on:
-      - timescaledb
-    networks:
-      - homedata
-    environment:
-      - TZ=America/Denver
-      - PGHOST=homedata-timescaledb
-      - PGDATABASE=homedata
-      - PGUSER=learner
-      - LEARNER_PASSWORD_FILE=/run/secrets/learner_password
-    volumes:
-      - /mnt/user/appdata/HomeData/secrets/learner_password:/run/secrets/learner_password:ro
-    read_only: true
-    tmpfs:
-      - /tmp
-    mem_limit: 512m
-    pids_limit: 64
-    security_opt:
-      - no-new-privileges:true
-    cap_drop: [ALL]
-    healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=5)"]
-      interval: 1m
-      timeout: 10s
-      retries: 3
-```
-Later image updates follow the same pattern: merge the code, then a small PR that bumps the digest.
+   (the commands are at the top of that file).
+2. Reinstall `scripts/tower-deploy.sh` as `/mnt/user/appdata/HomeData/deploy.sh` (it allows the learner image, checks
+   for missing secrets and updates `pg_hba.conf` in place).
+3. Restart `homedata-timescaledb` once. The older deploy script replaced `pg_hba.conf`, so the running container lost
+   sight of it and can't load the `learner` and `mastra_ro` rules until it restarts.
+
+Updating the learner takes two PRs: merge the code with a new `__version__`
+(`.github/workflows/learner-image.yml` publishes the image; the run summary shows the digest), then a small PR that
+bumps the tag and digest in compose.

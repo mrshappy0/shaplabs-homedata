@@ -11,3 +11,9 @@ services:
       net.unraid.docker.icon: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/grafana.png'
       net.unraid.docker.webui: 'http://[IP]:[PORT:3300]/'
       net.unraid.docker.shell: ''
+  learner:
+    labels:
+      net.unraid.docker.managed: 'composeman'
+      net.unraid.docker.icon: 'https://cdn.jsdelivr.net/gh/selfhst/icons/png/python.png'
+      net.unraid.docker.webui: ''
+      net.unraid.docker.shell: ''

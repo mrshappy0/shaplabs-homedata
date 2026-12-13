@@ -187,7 +187,10 @@ if [ "${DEPLOY_DRY_RUN:-}" = 1 ]; then log "dry run: main is valid"; exit 0; fi
 # Config (data files only; validated above)
 prov_before="$( { find "$CONFIG_DIR/grafana" -type f -exec sha256sum {} + 2>/dev/null || true; } | sort | sha256sum)" # empty on the first deploy
 install -d -m 755 "$CONFIG_DIR" "$CONFIG_DIR/initdb"
-install -m 644 -o root -g root "$src/config/pg_hba.conf" "$CONFIG_DIR/pg_hba.conf"
+# Written in place: the database has this one file mounted, and replacing it (what "install" does) would leave the
+# running container with a stale handle, so it could never load new rules.
+[ -f "$CONFIG_DIR/pg_hba.conf" ] || install -m 644 -o root -g root /dev/null "$CONFIG_DIR/pg_hba.conf"
+cat "$src/config/pg_hba.conf" > "$CONFIG_DIR/pg_hba.conf"
 install -m 755 -o root -g root "$src/initdb/10-roles.sh" "$CONFIG_DIR/initdb/10-roles.sh" # used only on an empty data dir
 rm -rf "$CONFIG_DIR/grafana.new"
 cp -R "$src/config/grafana" "$CONFIG_DIR/grafana.new"
@@ -206,6 +209,8 @@ cd "$PROJECT_DIR"
 docker compose -p "$PROJECT" pull
 docker compose -p "$PROJECT" up -d --remove-orphans
 wait_db "$DB_CONTAINER"
+docker exec "$DB_CONTAINER" cat /etc/homedata/pg_hba.conf 2>/dev/null | cmp -s - "$src/config/pg_hba.conf" \
+  || die "$DB_CONTAINER does not see the new pg_hba.conf: restart that container by hand, then deploy again"
 docker exec "$DB_CONTAINER" psql -X -q -U postgres -d homedata -c 'SELECT pg_reload_conf()' >/dev/null
 [ "$prov_before" = "$prov_after" ] || { log "grafana provisioning changed: restarting grafana"; docker compose -p "$PROJECT" restart grafana; }
 
