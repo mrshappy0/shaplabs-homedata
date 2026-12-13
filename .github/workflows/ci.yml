@@ -49,8 +49,15 @@ jobs:
           bash scripts/tower-deploy.sh --migrate . homedata-ci-db
       - name: Roles and Grafana behave as intended
         run: bash scripts/ci-stack.sh verify
+      - name: Learner unit tests and synthetic backtest (image test stage)
+        run: docker build --target test learner
+      - name: Learner image
+        run: docker build -t homedata-learner:ci learner
+      - name: Learner API and backtest against the real views
+        run: bash scripts/ci-stack.sh learner
       - name: Logs on failure
         if: failure()
         run: |
           docker logs homedata-ci-db || true
           docker logs homedata-ci-grafana || true
+          docker logs homedata-ci-learner || true

@@ -19,6 +19,24 @@ case_must_fail() {
   rm -rf "$tmp"
 }
 
+case_must_pass() {
+  local name="$1" edit="$2" tmp
+  tmp="$(mktemp -d)"
+  cp -R "$repo/." "$tmp/"
+  (cd "$tmp" && eval "$edit")
+  if bash "$repo/scripts/tower-deploy.sh" --check "$tmp" >/dev/null 2>&1; then
+    echo "ok   (accepted) $name"
+  else
+    echo "FAIL (rejected) $name"; fail=1
+  fi
+  rm -rf "$tmp"
+}
+
+# Adds a service to the override file (its last top-level key is "services").
+digest="sha256:$(printf '%064d' 0)"
+# shellcheck disable=SC2317,SC2329 # called from the eval-ed case strings
+add_service() { printf '  extra:\n    image: %s\n    security_opt: ["no-new-privileges:true"]\n' "$1" >> compose/docker-compose.override.yml; }
+
 case_must_fail "unknown image"            "sed -i 's#grafana/grafana:#evil/grafana:#' compose/docker-compose.yml"
 case_must_fail "privileged container"     "sed -i 's#    restart: unless-stopped#    restart: unless-stopped\n    privileged: true#' compose/docker-compose.yml"
 case_must_fail "docker socket mount"      "sed -i 's#      - /etc/localtime#      - /var/run/docker.sock:/var/run/docker.sock\n      - /etc/localtime#; s#      - /mnt/user/appdata/HomeData/grafana/data#      - /var/run/docker.sock:/var/run/docker.sock\n      - /mnt/user/appdata/HomeData/grafana/data#' compose/docker-compose.yml"
@@ -34,5 +52,9 @@ case_must_fail "DELETE migration"         "printf 'delete from ha.states_raw;\n'
 case_must_fail "COPY PROGRAM migration"   "printf \"COPY x TO PROGRAM 'id';\n\" > migrations/9999_bad.sql"
 case_must_fail "badly named migration"    "printf 'SELECT 1;\n' > migrations/bad.sql"
 case_must_fail "script in grafana config" "printf 'echo hi\n' > config/grafana/provisioning/run.sh"
+case_must_fail "learner image by tag only"  "add_service ghcr.io/mrshappy0/homedata-learner:0.1.0"
+case_must_fail "learner image, other owner" "add_service ghcr.io/someone/homedata-learner@$digest"
+case_must_fail "learner image, short digest" "add_service ghcr.io/mrshappy0/homedata-learner@sha256:abc"
+case_must_pass "learner image by digest"   "add_service ghcr.io/mrshappy0/homedata-learner:0.1.0@$digest"
 
 exit "$fail"

@@ -31,7 +31,8 @@ DB_CONTAINER="homedata-timescaledb"
 LOG="$BASE/deploy.log"
 TOKEN_FILE="$SECRETS_DIR/github_read_token" # only needed while the repo is private
 
-ALLOWED_IMAGES='^(timescale/timescaledb:[0-9]+\.[0-9]+\.[0-9]+-pg17|grafana/grafana:[0-9]+\.[0-9]+\.[0-9]+)$'
+# Our own learner image (built by .github/workflows/learner-image.yml) only by digest, so a pushed tag can't change it.
+ALLOWED_IMAGES='^(timescale/timescaledb:[0-9]+\.[0-9]+\.[0-9]+-pg17|grafana/grafana:[0-9]+\.[0-9]+\.[0-9]+|ghcr\.io/mrshappy0/homedata-learner(:[0-9]+\.[0-9]+\.[0-9]+)?@sha256:[0-9a-f]{64})$'
 ALLOWED_CAPS='^(CHOWN|DAC_OVERRIDE|FOWNER|SETGID|SETUID)$'
 # host_ip:published->target ("" host_ip = all interfaces)
 ALLOWED_PORTS='^(192\.168\.1\.195:5435->5432|:3300->3000)$'
@@ -47,6 +48,7 @@ validate() {
   [ -f "$compose" ] && [ -f "$override" ] || die "compose files missing"
 
   local json
+  COMPOSE_JSON=""
   json="$(docker compose -p "$PROJECT" --project-directory "$dir/compose" -f "$compose" -f "$override" config --format json)" \
     || die "docker compose config failed"
 
@@ -97,7 +99,20 @@ validate() {
       die "migration $(basename "$f") uses a forbidden statement (see FORBIDDEN_SQL)"
     fi
   done
+  COMPOSE_JSON="$json"
   log "validation ok: images $(jq -r '[.services[].image] | join(" ")' <<<"$json")"
+}
+
+# Every secret file a service mounts must already exist and be non-empty. Otherwise Docker would create an
+# empty directory in its place and the service would start without its password.
+check_secrets() {
+  local f missing=""
+  while IFS= read -r f; do
+    [ -n "$f" ] || continue
+    [ -f "$f" ] && [ -s "$f" ] || missing="$missing $(basename "$f")"
+  done < <(jq -r --arg s "$SECRETS_DIR/" '.services[] | (.volumes // [])[] | select(.type == "bind") | .source
+                                          | select(startswith($s))' <<<"$COMPOSE_JSON")
+  [ -z "$missing" ] || die "secret(s) missing:$missing (see docs/bootstrap.md and docs/one-time/)"
 }
 
 # ---------------------------------------------------------------------------------------------- migrations
@@ -161,6 +176,7 @@ tar -xzf "$tmp/src.tar.gz" -C "$tmp/src" --strip-components=1 --no-same-owner --
 src="$tmp/src"
 
 validate "$src"
+check_secrets
 
 if ! cmp -s "$src/scripts/tower-deploy.sh" "$0"; then
   log "WARNING: scripts/tower-deploy.sh on main differs from the installed $0. Reinstall it by hand after review."

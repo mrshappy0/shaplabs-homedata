@@ -3,3 +3,6 @@ secrets/
 *.env
 .env*
 homedata_deploy*
+__pycache__/
+*.pyc
+.venv/

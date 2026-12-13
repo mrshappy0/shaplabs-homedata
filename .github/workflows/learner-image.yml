@@ -1,0 +1,69 @@
+name: Learner image
+
+# On merge to main: test, build and push ghcr.io/mrshappy0/homedata-learner. Nothing deploys from here.
+# Tower only runs the image after a reviewed PR pins its digest in compose/docker-compose.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'learner/**'
+      - '.github/workflows/learner-image.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: learner-image
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: Build and push the learner image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    env:
+      IMAGE: ghcr.io/mrshappy0/homedata-learner
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Unit tests and synthetic backtest
+        run: docker build --target test learner
+
+      - name: Build
+        run: |
+          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' learner/src/homedata_learner/__init__.py)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "bad version: $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          docker build \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
+            --label "org.opencontainers.image.version=${version}" \
+            -t "$IMAGE:$version" -t "$IMAGE:sha-${GITHUB_SHA::12}" learner
+
+      - name: Push
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:sha-${GITHUB_SHA::12}"
+          # A version tag is published once. Later builds of the same version only get their sha tag;
+          # bump __version__ to publish a new version tag.
+          if docker manifest inspect "$IMAGE:$VERSION" >/dev/null 2>&1; then
+            echo "::warning::$IMAGE:$VERSION already exists; pushed only sha-${GITHUB_SHA::12}"
+          else
+            docker push "$IMAGE:$VERSION"
+          fi
+          docker logout ghcr.io
+          digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$IMAGE:sha-${GITHUB_SHA::12}")"
+          {
+            echo "### Learner image"
+            echo "Pin this in compose/docker-compose.yml (service learner):"
+            echo '```'
+            echo "image: $IMAGE@${digest#*@} # $VERSION, sha-${GITHUB_SHA::12}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

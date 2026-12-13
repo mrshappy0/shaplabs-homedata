@@ -2,6 +2,7 @@
 # CI only: runs the stack's images with this repo's config on the GitHub runner, using dummy secrets.
 #   ci-stack.sh up       start TimescaleDB (runs initdb/10-roles.sh) and Grafana
 #   ci-stack.sh verify   check roles, permissions and the Grafana data source
+#   ci-stack.sh learner  seed a synthetic household, run the learner image against it, check its API and backtest
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -14,7 +15,7 @@ q() { docker exec -i homedata-ci-db psql -X -q -tA -v ON_ERROR_STOP=1 "$@"; }
 
 up() {
   mkdir -p "$work/secrets"
-  for s in postgres_superuser scribe_password grafana_ro_password grafana_admin_password; do
+  for s in postgres_superuser scribe_password grafana_ro_password grafana_admin_password learner_password mastra_ro_password; do
     head -c 24 /dev/urandom | base64 | tr -d '/+=' > "$work/secrets/$s"
   done
   chmod 0444 "$work/secrets/"*
@@ -35,6 +36,11 @@ up() {
        q -U postgres -d homedata -c "SELECT 1 FROM pg_roles WHERE rolname = 'grafana_ro'" | grep -q 1; then break; fi
     sleep 2
   done
+
+  # The one-time roles step from docs/one-time, exactly as Tower runs it (before migration 0003).
+  { printf '\\set learner_pw %s\n\\set mastra_pw %s\n' "$(cat "$work/secrets/learner_password")" \
+      "$(cat "$work/secrets/mastra_ro_password")"
+    cat "$repo/docs/one-time/2026-12-12-learner-and-mastra-roles.sql"; } | q -U postgres -d homedata >/dev/null
 
   # Stand-in for the tables Scribe creates on Tower (same names and columns as Scribe 4.6), so
   # migrations that read ha.* can be applied and tested here.
@@ -87,6 +93,12 @@ verify() {
     '[ "$(q -U postgres -d homedata -c "SET ROLE grafana_ro; SELECT count(*) FROM features.draws")" = 1 ]'
   expect "grafana_ro cannot create tables" \
     '[ "$(q -U postgres -d homedata -c "SELECT has_schema_privilege('"'grafana_ro'"', '"'features'"', '"'CREATE'"')")" = f ]'
+  expect "learner can write its own tables only" \
+    '[ "$(q -U postgres -d homedata -c "SELECT has_table_privilege('"'learner'"', '"'learner.plans'"', '"'INSERT'"')::text || has_table_privilege('"'learner'"', '"'ha.states_raw'"', '"'INSERT'"')::text || has_schema_privilege('"'learner'"', '"'learner'"', '"'CREATE'"')::text")" = truefalsefalse ]'
+  expect "learner can read the hot-water views" \
+    '[ "$(q -U postgres -d homedata -c "SET ROLE learner; SELECT count(*) FROM features.draws")" = 1 ]'
+  expect "mastra_ro reads features and scores but writes nothing" \
+    '[ "$(q -U postgres -d homedata -c "SELECT has_table_privilege('"'mastra_ro'"', '"'learner.daily_scores'"', '"'SELECT'"')::text || has_table_privilege('"'mastra_ro'"', '"'learner.plans'"', '"'INSERT'"')::text")" = truefalse ]'
   expect "network login as postgres is rejected" \
     '! PGPASSWORD="$(cat "$work/secrets/postgres_superuser")" docker exec -e PGPASSWORD homedata-ci-db psql -X -h 127.0.0.1 -U postgres -d homedata -c "SELECT 1" >/dev/null 2>&1'
 
@@ -103,8 +115,50 @@ verify() {
   [ "$fail" = 0 ] || { echo "$health"; exit 1; }
 }
 
+# shellcheck disable=SC2016
+learner() {
+  local fail=0 image="homedata-learner:ci" base="http://127.0.0.1:8080" body
+  expect() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
+
+  # 8 weeks of a made-up household (Oct 1 - Nov 25, 2026), written the way Scribe writes: as raw HA states.
+  { echo "SET ROLE scribe;"; docker run --rm "$image" synth-sql --start 2026-10-01 --days 56; } \
+    | q -U postgres -d homedata >/dev/null
+
+  # The learner the way compose runs it: read-only, no capabilities, non-root, password from a file.
+  docker run -d --name homedata-ci-learner --network homedata-ci --read-only --tmpfs /tmp \
+    --cap-drop ALL --security-opt no-new-privileges:true --memory 512m --pids-limit 64 \
+    -e PGHOST=homedata-ci-db -e TZ=America/Denver \
+    -v "$work/secrets/learner_password:/run/secrets/learner_password:ro" \
+    -p 127.0.0.1:8080:8080 "$image" >/dev/null
+  for _ in $(seq 1 30); do curl -fsS "$base/health" >/dev/null 2>&1 && break; sleep 1; done
+
+  expect "health is ok and sees the data" 'curl -fsS "$base/health" | jq -e ".ok and (.data_through | startswith(\"2026-12-11\"))" >/dev/null'
+  expect "runs as uid 10001" '[ "$(docker exec homedata-ci-learner id -u)" = 10001 ]'
+  body="$(curl -fsS "$base/v1/use-cases/recirc/windows?date=2026-11-26")"
+  expect "windows for a day after the synthetic data" \
+    'jq -e ".model.id == \"tsb\" and (.windows | length) > 0 and (.slot_probabilities | length) == 96" <<<"$body" >/dev/null'
+  expect "not ready before 7 days of history" \
+    '[ "$(curl -s -o /dev/null -w "%{http_code}" "$base/v1/use-cases/recirc/windows?date=2026-10-05")" = 404 ]'
+  body="$(curl -fsS "$base/v1/use-cases/recirc/backtest?from=2026-10-01&to=2026-11-25")"
+  echo "backtest (tsb, real views): $(jq -c .totals <<<"$body")"
+  expect "TSB backtest on the real views: hit rate >= 0.5, waste <= 0.45" \
+    'jq -e ".totals.hit_rate >= 0.5 and .totals.waste_rate <= 0.45 and .totals.days == 48" <<<"$body" >/dev/null'
+  naive="$(curl -fsS "$base/v1/use-cases/recirc/backtest?from=2026-10-01&to=2026-11-25&model=last-week" | jq .totals.hit_rate)"
+  expect "TSB beats last-week ($naive)" 'jq -e --argjson n "$naive" ".totals.hit_rate > \$n" <<<"$body" >/dev/null'
+  curl -fsS -X PUT -H 'Content-Type: application/json' "$base/v1/use-cases/recirc/plans/2026-11-24" \
+    -d '{"mode":"shadow","model":{"id":"tsb"},"windows":[{"start":"2026-11-24T06:25:00-07:00","end":"2026-11-24T07:20:00-07:00","probability":0.8}]}' >/dev/null
+  body="$(curl -fsS -X POST "$base/v1/use-cases/recirc/scores/2026-11-24")"
+  expect "a stored plan is scored" 'jq -e ".mode == \"shadow\" and .windows == 1 and .hits >= 1" <<<"$body" >/dev/null'
+  expect "scores are stored and readable by Grafana" \
+    '[ "$(q -U postgres -d homedata -c "SET ROLE grafana_ro; SELECT hits FROM learner.daily_scores WHERE day = '"'2026-11-24'"'")" = "$(jq .hits <<<"$body")" ]'
+  expect "bad plan is refused" \
+    '[ "$(curl -s -o /dev/null -w "%{http_code}" -X PUT "$base/v1/use-cases/recirc/plans/2026-11-24" -d "{\"mode\":\"live\",\"windows\":[{\"start\":\"x\"}]}")" = 400 ]'
+  [ "$fail" = 0 ] || { docker logs homedata-ci-learner; exit 1; }
+}
+
 case "${1:-}" in
   up) up ;;
   verify) verify ;;
-  *) echo "usage: $0 up|verify" >&2; exit 2 ;;
+  learner) learner ;;
+  *) echo "usage: $0 up|verify|learner" >&2; exit 2 ;;
 esac

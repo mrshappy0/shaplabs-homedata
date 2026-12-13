@@ -1,0 +1,11 @@
+# Update PRs for the learner's pinned dependencies (each is reviewed and must pass CI like any PR).
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: /learner
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /learner
+    schedule:
+      interval: weekly
