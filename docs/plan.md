@@ -11,14 +11,14 @@ and build from general-purpose parts instead of a Navien-only solution.
   That covers `sensor.navien_water_flow` (mean/min/max per hour) and `sensor.navien_gas_total`.
   The binary sensors (`recirculation_running`, `boiler_active`) and `person.*` get no statistics, so their history is lost after ~10 days.
 - Tower has no time-series database yet. The containers include `mariadb`, `ollama` (a local LLM), Postgres containers for Immich and Terraform,
-  and `mastra` + `mastra-inngest`.
+  and `mastra` (its schedules run on Mastra's built-in scheduler; Inngest was removed 2026-12-10).
 - **The most urgent step doesn't depend on the learning design:** start keeping the raw data now. Every week without it is
   data you can't get back.
 
 ## Design in layers (each layer is a separate, replaceable part)
 ```
  HA (events)  ──►  1. Long-term store  ──►  2. Feature views  ──►  3. Models  ──►  4. Orchestration  ──►  HA (acts)
-                   TimescaleDB on Tower     SQL continuous        Python          Mastra + Inngest       calendar/schedule
+                   TimescaleDB on Tower     SQL continuous        Python          Mastra scheduler       calendar/schedule
                    (years, compressed)      aggregates            learner         + Discord + agent      + automations
                           │
                           └──►  Grafana: look back over months and years
