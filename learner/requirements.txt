@@ -1,7 +1,8 @@
 # Runtime dependencies, pinned with hashes (pip install --require-hashes). Python 3.14, linux x86_64.
 # psycopg: PostgreSQL driver (psycopg.org); psycopg-binary: its bundled libpq build; tzdata: time zones (python/tzdata).
-psycopg==3.3.10 \
-    --hash=sha256:a0c6910e905c0bf28ece8a5c6374ecacdb21c32938dc376090add4b59b433440
+psycopg==3.3.11 \
+    --hash=sha256:4def5804265c295cf4ceb25687864f9e1dcb10960d2aa3696f00976e8c4583c4 \
+    --hash=sha256:df7bcaeacddfe33dd05bf8d83b1ea575af3a1f79346f6a675f5f78d32eccc94e
 psycopg-binary==3.3.10 \
     --hash=sha256:0ab32f513244d792440112e7b3b43e75de9acfb04cd2c2b6e590aaafe6530e92
 tzdata==2026.6 \
