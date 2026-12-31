@@ -124,6 +124,15 @@ learner() {
   { echo "SET ROLE scribe;"; docker run --rm "$image" synth-sql --start 2026-10-01 --days 56; } \
     | q -U postgres -d homedata >/dev/null
 
+  # The views must not re-read the archive once per water use (they did before 0004: 37 s after three weeks of real
+  # data). 100k temperature readings on days that already have data make that show up as a timeout, and change no result.
+  q -U postgres -d homedata -c "SET ROLE scribe; INSERT INTO ha.states_raw (time, metadata_id, state, value)
+    SELECT '2026-10-02 00:00:00+00'::timestamptz + g * interval '45 seconds', e.id, '70', 70
+    FROM generate_series(1, 100000) g, ha.entities e WHERE e.entity_id = 'sensor.navien_inlet_temp'
+    ON CONFLICT DO NOTHING; RESET ROLE; ANALYZE ha.states_raw;" >/dev/null
+  expect "hot-water views stay fast on a big archive" \
+    'q -U postgres -d homedata -c "SET statement_timeout = '"'5s'"'; SELECT count(*) FROM features.draws; SELECT count(*) FROM features.daily_hot_water;" >/dev/null'
+
   # The learner the way compose runs it: read-only, no capabilities, non-root, password from a file.
   docker run -d --name homedata-ci-learner --network homedata-ci --read-only --tmpfs /tmp \
     --cap-drop ALL --security-opt no-new-privileges:true --memory 512m --pids-limit 64 \
