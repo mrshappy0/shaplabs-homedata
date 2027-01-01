@@ -49,6 +49,8 @@ jobs:
           bash scripts/tower-deploy.sh --migrate . homedata-ci-db
       - name: Roles and Grafana behave as intended
         run: bash scripts/ci-stack.sh verify
+      - name: An older database gets the TimescaleDB extension upgrade
+        run: bash scripts/ci-stack.sh upgrade
       - name: Learner unit tests and synthetic backtest (image test stage)
         run: docker build --target test learner
       - name: Learner image

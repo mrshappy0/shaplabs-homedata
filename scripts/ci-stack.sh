@@ -2,6 +2,7 @@
 # CI only: runs the stack's images with this repo's config on the GitHub runner, using dummy secrets.
 #   ci-stack.sh up       start TimescaleDB (runs initdb/10-roles.sh) and Grafana
 #   ci-stack.sh verify   check roles, permissions and the Grafana data source
+#   ci-stack.sh upgrade  create a database with an older TimescaleDB, then upgrade it the way a deploy does
 #   ci-stack.sh learner  seed a synthetic household, run the learner image against it, check its API and backtest
 set -euo pipefail
 
@@ -165,9 +166,43 @@ learner() {
   [ "$fail" = 0 ] || { docker logs homedata-ci-learner; exit 1; }
 }
 
+# Everything else here starts from an empty database, which always gets the newest extension. Tower's doesn't.
+upgrade() {
+  local old_image="timescale/timescaledb:2.32.2-pg17" name=homedata-ci-upgrade want db got out fail=0
+  uq() { docker exec "$name" psql -X -q -tA -v ON_ERROR_STOP=1 -U postgres "$@"; }
+  start() {
+    docker run -d --name "$name" --network none -e POSTGRES_PASSWORD=ci-only -e POSTGRES_DB=homedata \
+      -e TIMESCALEDB_TELEMETRY=off -v "$name:/var/lib/postgresql/data" "$1" >/dev/null
+    for _ in $(seq 1 60); do docker exec "$name" pg_isready -q -h 127.0.0.1 -U postgres -d homedata && return 0; sleep 1; done
+    echo "FAIL $1 did not start"; docker logs "$name"; exit 1
+  }
+
+  start "$old_image"
+  uq -d homedata -c "CREATE TABLE t (time timestamptz NOT NULL, v int); SELECT create_hypertable('t', 'time');
+    INSERT INTO t SELECT '2026-12-01'::timestamptz + g * interval '1 hour', g FROM generate_series(1, 500) g" >/dev/null
+  docker stop "$name" >/dev/null; docker rm "$name" >/dev/null
+
+  start "$db_image"
+  want="$(uq -d homedata -c "SELECT default_version FROM pg_available_extensions WHERE name = 'timescaledb'")"
+  got="$(uq -d homedata -c "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
+  [ "$got" = 2.32.2 ] && [ "$got" != "$want" ] || { echo "FAIL expected to start from 2.32.2, older than $want; got $got"; fail=1; }
+  bash "$repo/scripts/tower-deploy.sh" --upgrade-extension "$name"
+  for db in homedata postgres template1; do
+    got="$(uq -d "$db" -c "SELECT extversion FROM pg_extension WHERE extname = 'timescaledb'")"
+    if [ "$got" = "$want" ]; then echo "ok   $db upgraded to $want"; else echo "FAIL $db is at $got, not $want"; fail=1; fi
+  done
+  got="$(uq -d homedata -c "SELECT count(*) || '/' || sum(v) FROM t WHERE time > '2026-12-01'")"
+  if [ "$got" = 500/125250 ]; then echo "ok   data intact after the upgrade"; else echo "FAIL data after upgrade: $got"; fail=1; fi
+  out="$(bash "$repo/scripts/tower-deploy.sh" --upgrade-extension "$name")"
+  if [ -z "$out" ]; then echo "ok   a second run does nothing"; else echo "FAIL second run: $out"; fail=1; fi
+  docker rm -f "$name" >/dev/null; docker volume rm "$name" >/dev/null
+  [ "$fail" = 0 ] || exit 1
+}
+
 case "${1:-}" in
   up) up ;;
+  upgrade) upgrade ;;
   verify) verify ;;
   learner) learner ;;
-  *) echo "usage: $0 up|verify|learner" >&2; exit 2 ;;
+  *) echo "usage: $0 up|verify|upgrade|learner" >&2; exit 2 ;;
 esac

@@ -46,6 +46,9 @@ never by migrations.
 - Learner code merged to `main` publishes a new image (**Learner image** workflow). Tower runs it only after a PR pins
   its digest in `compose/docker-compose.yml`.
 - Merging to `main` triggers **Deploy**: the runner joins the tailnet and asks Tower to deploy. Tower fetches `main` itself.
+- A TimescaleDB version bump in compose covers both halves: the new image, and the extension inside the existing
+  databases (the deploy runs `ALTER EXTENSION timescaledb UPDATE` when they differ). This is one-way: to go back to an
+  older image afterwards, the database has to be restored from a backup.
 - Migrations are add-only: never edit one that has been applied; add a new one.
   `DROP TABLE`, `TRUNCATE`, `DELETE`, role changes and `COPY` are refused.
 - Changing `scripts/tower-deploy.sh` needs a manual reinstall on Tower after review. The deploy logs a warning when they differ.
