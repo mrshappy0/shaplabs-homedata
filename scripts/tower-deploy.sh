@@ -9,13 +9,14 @@
 #   1. fetch `main` of the repo from GitHub (never from the caller),
 #   2. validate it: image allowlist, no privileged/host settings, volume and port allowlists,
 #      a safe pg_hba.conf, and migrations that only add or replace things,
-#   3. install config + compose, bring the stack up, apply new migrations as the non-superuser
-#      "migrator" role.
+#   3. install config + compose, bring the stack up, bring the TimescaleDB extension in the existing databases up
+#      to the version in the (allowlisted) image, apply new migrations as the non-superuser "migrator" role.
 # It never runs scripts from the repo. All logic lives in this file.
 #
 # Other modes (used by CI and for local checks, never via SSH):
 #   tower-deploy.sh --check <repo-dir>             validate a checkout only
 #   tower-deploy.sh --migrate <repo-dir> <container>  apply migrations from a checkout to a running container
+#   tower-deploy.sh --upgrade-extension <container>   only the TimescaleDB extension step
 
 set -euo pipefail
 
@@ -145,10 +146,32 @@ wait_db() {
   die "database did not become ready"
 }
 
+# A new image only brings new program files. Each existing database keeps the TimescaleDB version it was created with
+# until ALTER EXTENSION, which needs the superuser, so a migration can't do it. Does nothing when versions match.
+# Covers every database: the image also installs the extension in "postgres" and "template1".
+upgrade_extension() {
+  local container="$1" dbs db versions from to
+  dbs="$(docker exec "$container" psql -X -tA -v ON_ERROR_STOP=1 -U postgres -d postgres \
+    -c 'SELECT datname FROM pg_database WHERE datallowconn ORDER BY datname')" || die "could not list databases"
+  for db in $dbs; do
+    versions="$(docker exec "$container" psql -X -tA -v ON_ERROR_STOP=1 -U postgres -d "$db" \
+      -c "SELECT extversion || ' ' || default_version FROM pg_extension JOIN pg_available_extensions ON name = extname
+          WHERE extname = 'timescaledb'")" || die "could not read the timescaledb version in $db"
+    [ -n "$versions" ] || continue
+    read -r from to <<<"$versions"
+    [ "$from" != "$to" ] || continue
+    log "upgrading timescaledb in $db: $from -> $to"
+    # Must be the first statement of a new session (and no .psqlrc), or the old library is already loaded.
+    docker exec -e PGOPTIONS='-c lock_timeout=60s' "$container" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$db" \
+      -c 'ALTER EXTENSION timescaledb UPDATE' || die "timescaledb upgrade in $db failed (rolled back, still $from)"
+  done
+}
+
 # ---------------------------------------------------------------------------------------------- modes
 case "${1:-}" in
   --check)   validate "${2:?repo dir}"; exit 0 ;;
   --migrate) wait_db "${3:?container}"; apply_migrations "${2:?repo dir}" "$3"; exit 0 ;;
+  --upgrade-extension) wait_db "${2:?container}"; upgrade_extension "$2"; exit 0 ;;
 esac
 
 # Default (SSH forced command): full deploy from GitHub main. Reads no input, takes no arguments.
@@ -214,6 +237,7 @@ docker exec "$DB_CONTAINER" cat /etc/homedata/pg_hba.conf 2>/dev/null | cmp -s -
 docker exec "$DB_CONTAINER" psql -X -q -U postgres -d homedata -c 'SELECT pg_reload_conf()' >/dev/null
 [ "$prov_before" = "$prov_after" ] || { log "grafana provisioning changed: restarting grafana"; docker compose -p "$PROJECT" restart grafana; }
 
+upgrade_extension "$DB_CONTAINER"
 apply_migrations "$src" "$DB_CONTAINER"
 docker compose -p "$PROJECT" ps
 log "deploy done"
